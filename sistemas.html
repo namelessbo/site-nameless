@@ -1,0 +1,928 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="NAMELESS - Um MMORPG 2D inspirado em Bleach com PvP massivo, dungeons canonicas, raid bosses e sistema de Battle Pass mensal. Baixe grÃ¡tis!">
+    <meta name="keywords" content="MMORPG 2D, Bleach Online, PvP, Jogo Multiplayer, Battle Pass">
+    <meta name="theme-color" content="#06b6d4">
+    <link rel="icon" type="image/png" href="https://i.ibb.co/C4jpmCv/Design-sem-nome-1.png">
+    <title>NAMELESS - BLEACH ONLINE | MMORPG 2D Oficial</title>
+    
+    <!-- Force font override BEFORE anything else loads -->
+    <script src="assets/font-override.js"></script>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Nunito+Sans:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/site.css">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'teko': ['Anton', 'sans-serif'],
+                        'raj': ['Nunito Sans', 'sans-serif'],
+                    },
+                    colors: {
+                        'reishi': '#06b6d4', // Cyan
+                        'getsuga': '#000000', // Deep Black
+                        'hollow': '#ffffff', // Stark White
+                        'quincy': '#2563eb', // Blue
+                        'danger': '#ef4444',
+                    }
+                }
+            }
+        }
+</script>
+
+    <script src="assets/remote-config.js"></script>
+    <script src="assets/game-data.js"></script>
+
+    <script>
+        // Dados de exemplo para o Database (NPCs / Drops / Formulas)
+        // Usa caminhos locais em assets/; fallback automÃ¡tico para placeholders
+        const dbData = window.dbData;
+
+        // Fallback: se imagem em assets/ nÃ£o existir, usa placeholder online
+        function getPlaceholderUrl(text) {
+            return 'assets/items/pedra_divina.png';
+        }
+
+        function getPlaceholderUrlSmall(text) {
+            return 'assets/items/pedra_divina.png';
+        }
+
+        async function addFallbackImages() {
+            // NPCs: tenta versÃ£o alternativa se a primeira falhar
+            for (const npc of dbData.npcs) {
+                const img = new Image();
+                img.onerror = () => {
+                    npc.photo = getPlaceholderUrl(npc.name);
+                };
+                img.src = npc.photo;
+            }
+            // ColeÃ§Ãµes: itens, runes e artefatos
+            const collections = ['itens', 'rune', 'artefato'];
+            for (const key of collections) {
+                for (const entry of dbData[key]) {
+                    const img = new Image();
+                    img.onerror = () => {
+                        entry.photo = getPlaceholderUrl(entry.name);
+                    };
+                    img.src = entry.photo;
+                }
+            }
+            // Formulas: fallback para ingredientes e resultado
+            for (const formula of dbData.formulas) {
+                const img = new Image();
+                img.onerror = () => {
+                    formula.resultPhoto = getPlaceholderUrl(formula.result);
+                };
+                img.src = formula.resultPhoto;
+                for (const ing of formula.ingredients) {
+                    const ingImg = new Image();
+                    ingImg.onerror = () => {
+                        ing.photo = getPlaceholderUrlSmall(ing.name);
+                    };
+                    ingImg.src = ing.photo;
+                }
+            }
+        }
+
+        // Render NPC card
+        function renderNPCCard(npc) {
+            const div = document.createElement('div');
+            div.className = 'glass-panel p-4 cut-corner';
+            div.innerHTML = `
+                <div class="flex gap-4 mb-3">
+                    <img src="${npc.photo}" alt="${npc.name}" class="w-20 h-20 rounded border border-gray-700 object-cover">
+                    <div class="flex-1">
+                        <h4 class="text-lg text-white font-teko mb-1">${npc.name} <span class="text-gray-400 text-sm">Lv.${npc.level}</span></h4>
+                        <div class="text-gray-400 text-sm">${npc.zone}</div>
+                    </div>
+                </div>
+                <div class="text-gray-300 text-sm">Drops: ${npc.drops.join(', ')}</div>
+                <div class="text-gray-400 text-xs mt-2">${npc.notes || ''}</div>
+            `;
+            return div;
+        }
+
+        function renderCollectionCard(entry) {
+            const div = document.createElement('div');
+            div.className = 'glass-panel p-4 cut-corner';
+            div.innerHTML = `
+                <div class="flex gap-4 mb-3">
+                    <img src="${entry.photo}" alt="${entry.name}" class="w-20 h-20 rounded border border-gray-700 object-cover">
+                    <div class="flex-1">
+                        <h4 class="text-lg text-white font-teko mb-1">${entry.name}</h4>
+                        <div class="text-gray-400 text-sm">Raridade: ${entry.rarity || 'N/A'}</div>
+                        <div class="text-gray-500 text-xs">Fonte: ${entry.source || 'N/A'}</div>
+                    </div>
+                </div>
+                <div class="text-gray-300 text-sm">${entry.details || ''}</div>
+            `;
+            return div;
+        }
+
+        let dbPagination = {
+            currentPage: 1,
+            itemsPerPage: 4,
+            totalItems: 0,
+            currentList: [],
+            mode: 'npcs', // 'npcs', 'formulas' or 'collection'
+            activeTab: 'npcs'
+        };
+
+        function renderDBList(list, page = 1) {
+            dbPagination.mode = 'npcs';
+            const container = document.getElementById('db-list');
+            container.innerHTML = '';
+            if (!list || list.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-400 p-6">Nenhum resultado encontrado.</div>';
+                document.getElementById('db-pagination').innerHTML = '';
+                return;
+            }
+
+            dbPagination.currentList = list;
+            dbPagination.totalItems = list.length;
+            dbPagination.currentPage = page;
+            dbPagination.itemsPerPage = 4; // default for NPCs
+
+            const start = (page - 1) * dbPagination.itemsPerPage;
+            const end = start + dbPagination.itemsPerPage;
+            const pageItems = list.slice(start, end);
+
+            pageItems.forEach(item => {
+                container.appendChild(renderNPCCard(item));
+            });
+
+            renderPagination();
+        }
+
+        function renderCollectionList(list, page = 1, tab = 'itens') {
+            dbPagination.mode = 'collection';
+            dbPagination.activeTab = tab;
+            const container = document.getElementById('db-list');
+            container.innerHTML = '';
+            if (!list || list.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-400 p-6">Nenhum resultado encontrado.</div>';
+                document.getElementById('db-pagination').innerHTML = '';
+                return;
+            }
+
+            dbPagination.currentList = list;
+            dbPagination.totalItems = list.length;
+            dbPagination.currentPage = page;
+            dbPagination.itemsPerPage = 4;
+
+            const start = (page - 1) * dbPagination.itemsPerPage;
+            const end = start + dbPagination.itemsPerPage;
+            const pageItems = list.slice(start, end);
+
+            pageItems.forEach(item => {
+                container.appendChild(renderCollectionCard(item));
+            });
+
+            renderPagination();
+        }
+
+        function renderFormulas(list, page = 1) {
+            dbPagination.mode = 'formulas';
+            const container = document.getElementById('db-list');
+            container.innerHTML = '';
+            if (!list || list.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-400 p-6">Nenhum resultado encontrado.</div>';
+                document.getElementById('db-pagination').innerHTML = '';
+                return;
+            }
+
+            dbPagination.currentList = list;
+            dbPagination.totalItems = list.length;
+            dbPagination.currentPage = page;
+            dbPagination.itemsPerPage = 4;
+
+            const start = (page - 1) * dbPagination.itemsPerPage;
+            const end = start + dbPagination.itemsPerPage;
+            const pageItems = list.slice(start, end);
+
+            pageItems.forEach(f => {
+                const el = document.createElement('div');
+                el.className = 'glass-panel p-4 cut-corner';
+                const ingredientsHtml = f.ingredients.map(ing => 
+                    `<div class="flex items-center gap-2 mb-2"><img src="${ing.photo}" alt="${ing.name}" class="w-12 h-12 rounded border border-gray-700 object-cover"><span class="text-gray-300">${ing.name}</span></div>`
+                ).join('');
+                el.innerHTML = `
+                    <h4 class="text-white font-teko text-lg mb-3">${f.name}</h4>
+                    <div class="bg-black/50 p-3 rounded mb-4 cut-corner">
+                        <div class="text-gray-400 text-xs mb-2 font-raj">INGREDIENTES:</div>
+                        ${ingredientsHtml}
+                    </div>
+                    <div class="flex items-center justify-center gap-3">
+                        <div class="text-reishi font-teko text-sm">&rarr; RESULTADO &larr;</div>
+                        <div class="flex items-center gap-2">
+                            <img src="${f.resultPhoto}" alt="${f.result}" class="w-16 h-16 rounded border border-reishi object-cover">
+                            <span class="text-reishi font-teko font-bold">${f.result}</span>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(el);
+            });
+
+            renderPagination();
+        }
+
+        function renderPagination() {
+            const paginationContainer = document.getElementById('db-pagination');
+            const totalPages = Math.ceil(dbPagination.totalItems / dbPagination.itemsPerPage);
+
+            if (totalPages <= 1) {
+                paginationContainer.innerHTML = '';
+                return;
+            }
+
+            let html = '<div class="flex justify-center items-center gap-2 mt-6 flex-wrap">';
+            
+            if (dbPagination.currentPage > 1) {
+                html += `<button onclick="changePage(${dbPagination.currentPage - 1})" class="btn-neon cut-corner px-4 py-2 font-teko text-sm">&larr; ANTERIOR</button>`;
+            } else {
+                html += `<button disabled class="btn-neon cut-corner px-4 py-2 font-teko text-sm opacity-50 cursor-not-allowed">&larr; ANTERIOR</button>`;
+            }
+
+            for (let i = 1; i <= totalPages; i++) {
+                if (i === dbPagination.currentPage) {
+                    html += `<button disabled class="btn-neon cut-corner px-3 py-2 font-teko text-sm bg-reishi/30 border-reishi">${i}</button>`;
+                } else {
+                    html += `<button onclick="changePage(${i})" class="btn-neon cut-corner px-3 py-2 font-teko text-sm">${i}</button>`;
+                }
+            }
+
+            if (dbPagination.currentPage < totalPages) {
+                html += `<button onclick="changePage(${dbPagination.currentPage + 1})" class="btn-neon cut-corner px-4 py-2 font-teko text-sm">PRÃ“XIMA &rarr;</button>`;
+            } else {
+                html += `<button disabled class="btn-neon cut-corner px-4 py-2 font-teko text-sm opacity-50 cursor-not-allowed">PRÃ“XIMA &rarr;</button>`;
+            }
+
+            html += '</div>';
+            paginationContainer.innerHTML = html;
+        }
+
+        function changePage(page) {
+            if (dbPagination.mode === 'formulas') {
+                renderFormulas(dbPagination.currentList, page);
+            } else if (dbPagination.mode === 'collection') {
+                renderCollectionList(dbPagination.currentList, page, dbPagination.activeTab);
+            } else {
+                renderDBList(dbPagination.currentList, page);
+            }
+        }
+
+        function getDataByTab(tab) {
+            if (tab === 'drops') return dbData.npcs; // placeholder para tabela de drops
+            if (tab === 'itens') return dbData.itens;
+            if (tab === 'rune') return dbData.rune;
+            if (tab === 'artefato') return dbData.artefato;
+            if (tab === 'formulas') return dbData.formulas;
+            return dbData.npcs;
+        }
+
+        function renderTab(tab, page = 1) {
+            dbPagination.activeTab = tab;
+            const searchInput = document.getElementById('db-search');
+            const q = (searchInput?.value || '').toLowerCase().trim();
+
+            if (tab === 'formulas') {
+                const list = dbData.formulas;
+                const filtered = !q
+                    ? list
+                    : list.filter(f => {
+                        const ingredients = (f.ingredients || []).map(i => i.name).join(' ').toLowerCase();
+                        return f.name.toLowerCase().includes(q) || f.result.toLowerCase().includes(q) || ingredients.includes(q);
+                    });
+                renderFormulas(filtered, page);
+                return;
+            }
+
+            const list = getDataByTab(tab);
+            const filtered = !q
+                ? list
+                : list.filter(item => {
+                    if (tab === 'npcs' || tab === 'drops') {
+                        return item.name.toLowerCase().includes(q)
+                            || item.zone.toLowerCase().includes(q)
+                            || (item.drops && item.drops.join(' ').toLowerCase().includes(q));
+                    }
+                    return item.name.toLowerCase().includes(q)
+                        || (item.rarity || '').toLowerCase().includes(q)
+                        || (item.source || '').toLowerCase().includes(q)
+                        || (item.details || '').toLowerCase().includes(q);
+                });
+
+            if (tab === 'itens' || tab === 'rune' || tab === 'artefato') {
+                renderCollectionList(filtered, page, tab);
+                return;
+            }
+
+            renderDBList(filtered, page);
+        }
+
+        // Inicializa com NPCs
+        document.addEventListener('DOMContentLoaded', async () => {
+            addFallbackImages();
+            renderTab('npcs', 1);
+
+            // Tabs
+            document.querySelectorAll('.db-tab').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tab = btn.getAttribute('data-tab');
+                    renderTab(tab, 1);
+                });
+            });
+
+            // Search
+            const search = document.getElementById('db-search');
+            search.addEventListener('input', (e) => {
+                renderTab(dbPagination.activeTab || 'npcs', 1);
+            });
+        });
+    </script>
+
+</head>
+<body data-page="sistemas" class="antialiased selection:bg-reishi selection:text-black">
+
+    <div class="bg-video-wrapper"></div>
+    <div class="grid-overlay"></div>
+
+    <nav class="fixed w-full z-50 bg-black/90 border-b border-gray-800 backdrop-blur-md">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-20">
+                <div class="flex items-center">
+    <a href="index.html" class="flex items-center group">
+        <img class="header-logo h-10 w-10 rounded-full grayscale group-hover:grayscale-0 transition duration-300" src="https://i.ibb.co/C4jpmCv/Design-sem-nome-1.png" alt="Logo">
+        <div class="ml-3 flex flex-col">
+            <span class="text-2xl leading-none text-white group-hover:text-reishi transition brand-title">NAMELESS</span>
+            <span class="text-xs text-gray-500 group-hover:text-gray-300 brand-subtitle">BLEACH ONLINE</span>
+        </div>
+    </a>
+</div>
+                <div class="hidden md:block">
+                    <div class="ml-10 flex items-baseline space-x-5">
+                        <a href="index.html" class="nav-item text-xl text-gray-300 hover:text-reishi px-3 py-2 transition-all">INÍCIO</a>
+                        <a href="classes.html" class="nav-item text-xl text-gray-300 hover:text-reishi px-3 py-2 transition-all">CLASSES</a>
+                        <a href="sistemas.html" class="nav-item text-xl text-gray-300 hover:text-reishi px-3 py-2 transition-all">SISTEMAS</a>
+                        <a href="database.html" class="nav-item text-xl text-gray-300 hover:text-reishi px-3 py-2 transition-all">DATABASE</a>
+                        <a href="patch-notes.html" class="nav-item text-xl text-gray-300 hover:text-reishi px-3 py-2 transition-all">PATCH NOTES</a>
+                        <a href="https://discord.gg/ZRSV7YNAES" target="_blank" rel="noopener noreferrer" class="nav-item text-xl text-[#c7ceff] hover:text-white px-3 py-2 rounded-md bg-[#5865F2]/20 border border-[#5865F2]/50 transition-all">DISCORD</a>
+                        <a href="download.html" class="cut-corner bg-reishi text-black font-bold px-6 py-1 hover:bg-white transition-colors">JOGAR</a>
+                    </div>
+                </div>
+                <div class="-mr-2 flex md:hidden">
+                    <button type="button" id="mobile-menu-button" class="inline-flex items-center justify-center p-2 text-reishi hover:text-white focus:outline-none">
+                        <i class="fas fa-bars fa-2x"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="hidden md:hidden bg-black border-t border-gray-800" id="mobile-menu">
+            <div class="px-2 pt-2 pb-3 space-y-1 sm:px-3 text-center">
+                <a href="index.html" class="block font-teko text-2xl text-gray-300 hover:text-reishi py-2">INÍCIO</a>
+                <a href="classes.html" class="block font-teko text-2xl text-gray-300 hover:text-reishi py-2">CLASSES</a>
+                <a href="sistemas.html" class="block font-teko text-2xl text-gray-300 hover:text-reishi py-2">SISTEMAS</a>
+                <a href="database.html" class="block font-teko text-2xl text-gray-300 hover:text-reishi py-2">DATABASE</a>
+                <a href="patch-notes.html" class="block font-teko text-2xl text-gray-300 hover:text-reishi py-2">PATCH NOTES</a>
+                <a href="https://discord.gg/ZRSV7YNAES" target="_blank" rel="noopener noreferrer" class="block font-teko text-2xl text-[#c7ceff] hover:text-white bg-[#5865F2]/20 border border-[#5865F2]/50 rounded-md mx-4 py-2">DISCORD</a>
+                <a href="download.html" class="block font-teko text-2xl text-black bg-reishi mx-4 py-2 mt-4">JOGAR</a>
+            </div>
+        </div>
+    </nav>
+
+    <section id="battlepass" class="page-section relative pt-32 pb-20 min-h-screen flex items-center bg-gradient-to-b from-black via-gray-900/40 to-black">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full z-10">
+            <div class="text-center mb-16">
+                <h1 class="text-5xl md:text-7xl text-white mb-4"><span class="text-reishi">BATTLE</span> PASS</h1>
+                <p class="text-xl text-gray-300 font-raj border-l-4 border-reishi pl-4 max-w-2xl mx-auto text-left">
+                    O Passe de Batalha chegou e ele vai ajudar o mercado do jogo! Este sistema é para que todos os jogadores, sejam Free-to-Play (F2P) ou Premium Account, tenham um papel fundamental e dependam uns dos outros.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-16">
+                <!-- FREE PASS -->
+                <div class="glass-panel cut-corner p-8 border-t-4 border-gray-400 bg-gray-900/50">
+                    <h2 class="text-3xl text-white mb-2 flex items-center"><i class="fas fa-unlock text-gray-400 mr-3"></i>PASSE GRATUITO</h2>
+                    <p class="text-reishi font-raj text-sm tracking-widest uppercase mb-6">O Poder do Mercado F2P!</p>
+                    <p class="text-gray-300 font-raj mb-6">Quem joga de graça e se dedica ao grind vai dominar o mercado. O Passe Free não é apenas um "quebra-galho", ele é a sua passagem para a evoluir in game!</p>
+                    
+                    <ul class="space-y-4 text-gray-400 font-raj text-sm">
+                        <li class="flex items-start"><i class="fas fa-coins text-yellow-500 mt-1 mr-3"></i><span><strong class="text-white">Milhares em Kan:</strong> Recompensas de Kan turbinadas do nível 1 ao 50 para você não passar sufoco.</span></li>
+                        <li class="flex items-start"><i class="fas fa-gift text-green-400 mt-1 mr-3"></i><span><strong class="text-white">Nameless Coins Grátis:</strong> Ganhe Ncoins nos níveis 10, 20, 30, 40 e 50!</span></li>
+                        <li class="flex items-start"><i class="fas fa-arrow-up text-blue-400 mt-1 mr-3"></i><span><strong class="text-white">+1 Level Zanpakuto:</strong> Atingindo o cobiçado Nível 25, você garante um item de evolução pura para sua arma!</span></li>
+                        <li class="flex items-start"><i class="fas fa-hammer text-orange-400 mt-1 mr-3"></i><span><strong class="text-white">Itens de Reparo:</strong> Repare seus equipamentos.</span></li>
+                        <li class="flex items-start"><i class="fas fa-gem text-purple-400 mt-1 mr-3"></i><span><strong class="text-white">Níveis 38 ao 49:</strong> É aqui que você enriquece. Você receberá 20 de cada Material Especial. E adivinha? Os jogadores com o Pass Premium vão precisar comprar isso de você!</span></li>
+                    </ul>
+                </div>
+
+                <!-- PREMIUM PASS -->
+                <div class="glass-panel cut-corner p-8 border-t-4 border-yellow-500 bg-yellow-900/10">
+                    <h2 class="text-3xl text-white mb-2 flex items-center"><i class="fas fa-crown text-yellow-500 mr-3"></i>PASSE PREMIUM</h2>
+                    <p class="text-yellow-400 font-raj text-sm tracking-widest uppercase mb-6">Poder Bruto e Riqueza Absoluta!</p>
+                    <p class="text-gray-300 font-raj mb-6">O Passe Premium é para quem quer atingir o End-Game e está disposto a financiar a economia do servidor.</p>
+                    
+                    <ul class="space-y-4 text-gray-400 font-raj text-sm">
+                        <li class="flex items-start"><i class="fas fa-star text-yellow-400 mt-1 mr-3"></i><span><strong class="text-white">O Item Signature:</strong> É garantido no final do passe!</span></li>
+                        <li class="flex items-start"><i class="fas fa-scroll text-blue-300 mt-1 mr-3"></i><span><strong class="text-white">Fórmulas Secretas:</strong> Receba as Fórmulas necessárias para alterar o Item S+.</span></li>
+                        <li class="flex items-start"><i class="fas fa-flask text-pink-400 mt-1 mr-3"></i><span><strong class="text-white">Poções de Buff Raras:</strong> Buffs exclusivos (1 unidade por marco) espalhados pelo passe para acelerar seu farm.</span></li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- ECONOMY SECTION -->
+            <div class="glass-panel cut-corner p-10 border border-reishi/30 bg-black/60 relative overflow-hidden">
+                <div class="absolute top-0 right-0 w-64 h-64 bg-reishi opacity-10 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
+                <h3 class="text-4xl text-white mb-6 text-center">COMO FUNCIONA A NOSSA <span class="text-reishi">ECONOMIA</span></h3>
+                
+                <p class="text-gray-300 font-raj text-center max-w-3xl mx-auto mb-10 text-lg">Para alterar o cobiçado Item Signature, são necessários 25 Materiais Especiais de cada. E é aqui que a mágica acontece:</p>
+                
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-center z-10 relative">
+                    <div class="p-6 bg-gray-900/50 rounded border border-gray-800">
+                        <i class="fas fa-users-slash text-red-400 text-4xl mb-4"></i>
+                        <h4 class="text-white font-teko text-2xl mb-2">O Premium não faz tudo sozinho</h4>
+                        <p class="text-gray-400 font-raj text-sm">O Passe Premium dá o Item Signature e as Fórmulas, mas fornece apenas 5 de cada Material Especial.</p>
+                    </div>
+                    
+                    <div class="p-6 bg-gray-900/50 rounded border border-gray-800">
+                        <i class="fas fa-boxes text-blue-400 text-4xl mb-4"></i>
+                        <h4 class="text-white font-teko text-2xl mb-2">O Free domina o suprimento</h4>
+                        <p class="text-gray-400 font-raj text-sm">O Passe Free fornece 20 de cada Material Especial nos níveis finais.</p>
+                    </div>
+                    
+                    <div class="p-6 bg-gray-900/50 rounded border border-gray-800 border-b-4 border-b-green-500">
+                        <i class="fas fa-handshake text-green-400 text-4xl mb-4"></i>
+                        <h4 class="text-white font-teko text-2xl mb-2">Todo mundo ganha</h4>
+                        <p class="text-gray-400 font-raj text-sm">O jogador Premium economiza tempo e alcança a arma suprema enquanto o jogador Free fica com uma maior quantidade de Kan ou outras meios de negociação jogando e vendendo materiais no mercado!</p>
+                    </div>
+                </div>
+            </div>
+            
+        </div>
+    </section>
+
+    <section id="cash" class="page-section py-24 bg-gradient-to-b from-emerald-900/20 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 left-1/4 w-96 h-96 bg-emerald-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 right-1/4 w-80 h-80 bg-teal-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-gem text-emerald-400 mr-4"></i>CONTA <span class="text-emerald-400">VIP</span></h2>
+                <div class="h-1 w-24 bg-emerald-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Quer tirar o maximo de proveito da sua jornada e acelerar o seu progresso? O nosso sistema de Conta Premium foi estruturado para quem busca conforto, velocidade e vantagens estrategicas durante a gameplay.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-emerald-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">Como Funciona a Conta VIP?</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    Voce pode ativar pacotes flexiveis de <span class="text-emerald-300 font-bold">15 ou 30 dias</span>, garantindo beneficios continuos para o seu personagem enquanto a assinatura estiver ativa.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-emerald-400/30 bg-emerald-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-chart-line text-emerald-400 mr-3"></i>+40% de Experiencia</h4>
+                    <p class="text-gray-300 font-raj">Suba de nivel muito mais rapido e dispute o cobiçado Top 1 Level do servidor em tempo recorde.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-emerald-400/30 bg-emerald-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-dice text-emerald-400 mr-3"></i>+15% Chance de Drop</h4>
+                    <p class="text-gray-300 font-raj">Aumente consideravelmente a sua sorte para farmar os itens mais raros do jogo.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-emerald-400/30 bg-emerald-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-map-marked-alt text-emerald-400 mr-3"></i>Area Exclusiva de Up</h4>
+                    <p class="text-gray-300 font-raj">Acesso VIP a zonas de caça especiais. Para você que não tem tempo online e quer deixar AFK com maior tranquilidade.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-emerald-400/30 bg-emerald-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-bolt text-emerald-400 mr-3"></i>+1 Carga Adicional de Dash</h4>
+                    <p class="text-gray-300 font-raj">Tenha uma esquiva/movimentação extra para desviar de habilidades no PvP, escapar de encurralamentos ou colar nos adversários com mais facilidade.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-4xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-lightbulb mr-3"></i>Dica de Combate</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    A carga extra de Dash pode ser o detalhe que vai te ajudar ainda mais. Use a mobilidade a seu favor para virar lutas e manter a pressao no momento certo.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="soulwar" class="page-section py-24 bg-gradient-to-b from-cyan-900/20 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 left-1/3 w-96 h-96 bg-cyan-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 right-1/4 w-80 h-80 bg-blue-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-balance-scale text-cyan-400 mr-4"></i>SOUL WAR <span class="text-cyan-400">EVENTO</span></h2>
+                <div class="h-1 w-24 bg-cyan-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Uma batalha intensa entre 🟥 Time Vermelho e 🟦 Time Azul para ver quem conquista o objetivo primeiro e domina o ranking do servidor.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-cyan-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">Objetivo da Partida</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    Derrotar o Shinkyoku em até 5 minutos. Se nenhum time conseguir, a partida termina em empate técnico e os dois lados recebem parte do PDL.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-users text-cyan-400 mr-3"></i>Formação dos Times</h4>
+                    <p class="text-gray-300 font-raj">Os jogadores são divididos de forma equilibrada em cenários 1v1, 2v2, 3v3 e 4v4 para manter a disputa justa e intensa.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-trophy text-cyan-400 mr-3"></i>Recompensas</h4>
+                    <p class="text-gray-300 font-raj">PDL (Pontos de Liga) para progressão no ranking e chance de receber um CodexSoul ao final da disputa.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-skull text-cyan-400 mr-3"></i>Se um Time Vencer</h4>
+                    <p class="text-gray-300 font-raj">O time que derrotar o Shinkyoku ganha PDL para subir no ranking e reforçar sua presença na Soul War.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-hand-paper text-cyan-400 mr-3"></i>Se um Time Perder</h4>
+                    <p class="text-gray-300 font-raj">O time derrotado perde PDL, evitando sua subida no ranking e aumentando a pressão da disputa.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-fire mr-3"></i>Prepare-se para o Desafio</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Cada batalha é uma corrida contra o tempo. Entre com sua equipe pronta, pressione o objetivo e lute até o último segundo para conquistar o Shinkyoku e a recompensa máxima.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="codex" class="page-section py-24 bg-gradient-to-b from-purple-900/30 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-1/3 right-0 w-96 h-96 bg-purple-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 left-1/4 w-80 h-80 bg-violet-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-khanda text-purple-400 mr-4"></i>EVOLUÇÃO DA <span class="text-purple-400">ZANPAKUTO</span></h2>
+                <div class="h-1 w-24 bg-purple-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    A sua Zanpakuto nao e apenas uma ferramenta de combate, ela tem vontade propria e evolui junto com voce. O sistema foi desenhado para que a sua arma cresca em poder e versatilidade conforme voce explora o jogo.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-purple-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">Como Funciona a Evolução?</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    A sua arma ganha experiencia com o combate, acumula progresso direto e libera pontos importantes para personalização e poder.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-swords text-purple-400 mr-3"></i>Batalha e EXP</h4>
+                    <p class="text-gray-300 font-raj">Ao derrotar inimigos pelo mapa, voce acumula EXP direto para a sua arma. Quanto mais luta, mais forte fica sua conexão com ela.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-star text-purple-400 mr-3"></i>Level Up e Skill Points</h4>
+                    <p class="text-gray-300 font-raj">Toda vez que a Zanpakuto sobe de nivel, voce recebe Skill Points para customizar e fortalecer suas habilidades principais.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-gem text-purple-400 mr-3"></i>O Item Especial: Lagrima</h4>
+                    <p class="text-gray-300 font-raj">Consuma a Lagrima para ganhar +1 Level de Zanpakuto instantaneamente, pulando toda a EXP exigida para aquele nivel.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-map-marker-alt text-purple-400 mr-3"></i>Onde Conseguir</h4>
+                    <p class="text-gray-300 font-raj">As Lagrimas podem ser obtidas avançando nas Missões Primarias ou desbloqueando as recompensas do Battle Pass.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-chess-king mr-3"></i>Dica de Mestre</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Como a EXP necessária para upar a Zanpakuto vai ficando cada vez maior nos niveis avancados, a estrategia mais inteligente e upar os primeiros niveis na raça e guardar as suas Lagrimas para usar apenas nos niveis mais altos. Assim, voce economiza horas de grind e garante seus Skill Points muito mais rapido.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="codexsoul" class="py-24 bg-gradient-to-b from-rose-900/30 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 left-1/4 w-96 h-96 bg-rose-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 right-1/4 w-80 h-80 bg-orange-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-dice-d20 text-rose-400 mr-4"></i>CODEX<span class="text-rose-400">SOUL</span></h2>
+                <div class="h-1 w-24 bg-rose-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Ao vencer uma partida na Soul War, voce tem a chance de obter um CodexSoul: um consumivel repleto de recompensas e risco, feito para transformar cada vitoria em expectativa real.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-rose-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">Como Funciona o CodexSoul?</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    Ao abrir o item, cada resultado vem de uma roleta de sorte. Quanto mais voce gira, mais perto fica do premio mais raro.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-rose-400/30 bg-rose-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-coins text-rose-400 mr-3"></i>55% - Kan</h4>
+                    <p class="text-gray-300 font-raj">A maior chance da roleta garante Kan para reforcar sua economia do dia a dia.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-rose-400/30 bg-rose-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-gem text-rose-400 mr-3"></i>28% - Reishi Core</h4>
+                    <p class="text-gray-300 font-raj">Use para manter seu progresso de farm e evolucao sempre em movimento.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-rose-400/30 bg-rose-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-sparkles text-rose-400 mr-3"></i>15% - Cristais de Reishi</h4>
+                    <p class="text-gray-300 font-raj">Cristais usados para fortalecer equipamentos e aumentar seu desempenho em combate.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-rose-400/30 bg-rose-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-crown text-rose-400 mr-3"></i>2% - Artefato</h4>
+                    <p class="text-gray-300 font-raj">Um dos premios mais raros do jogo, com passivas unicas para quem tiver muita sorte.</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-amber-400/30 bg-amber-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-repeat text-amber-400 mr-3"></i>Garantia após 50 Tentativas</h4>
+                    <p class="text-gray-300 font-raj">Depois de 50 tentativas, a proxima abertura garante um artefato. A sorte sempre compensa a persistencia.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-amber-400/30 bg-amber-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-tag text-amber-400 mr-3"></i>Preço do Item</h4>
+                    <p class="text-gray-300 font-raj">Cada CodexSoul custa <span class="text-white font-bold">5 Ncoin</span>, mantendo o sistema acessivel e com alto valor de retorno.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-trophy mr-3"></i>Dica de Sorte</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Cada CodexSoul e uma roleta de sorte. A pergunta nao e apenas o que voce vai ganhar, mas se desta vez voce conseguira o tesouro mais raro.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="tasks" class="py-24 bg-gradient-to-b from-cyan-900/20 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 left-1/3 w-96 h-96 bg-cyan-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 right-1/4 w-80 h-80 bg-blue-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-scroll text-cyan-400 mr-4"></i>SISTEMA DE <span class="text-cyan-400">TASKS</span></h2>
+                <div class="h-1 w-24 bg-cyan-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Quer dar um rumo para o seu farm diario e ainda ser muito bem recompensado por isso? O Sistema de Tasks traz um painel interativo para voce ditar o ritmo da sua evolução.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-cyan-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">Como Funcionam as Tasks?</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    Ao abrir o sistema, você escolhe cartas com alvos diferentes e decide qual cacada encaixa melhor no seu momento de jogo.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-id-card text-cyan-400 mr-3"></i>Cartas de NPCs</h4>
+                    <p class="text-gray-300 font-raj">Selecione livremente a carta e o alvo que deseja caçar, de acordo com sua estrategia de farm.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-bolt text-cyan-400 mr-3"></i>Recompensas Diretas</h4>
+                    <p class="text-gray-300 font-raj">Concluir a task concede EXP imediata e Pontos de Task para acelerar seu progresso.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-coins text-cyan-400 mr-3"></i>Troca por Kan</h4>
+                    <p class="text-gray-300 font-raj">Os Pontos de Task acumulados podem ser trocados por Kan para investir em poçoes, melhorias e equipamentos.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-cyan-400/30 bg-cyan-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-random text-cyan-400 mr-3"></i>Sistema de Reroll</h4>
+                    <p class="text-gray-300 font-raj">Todo dia voce recebe 1 reroll gratis para redefinir o painel e sortear um novo conjunto de NPCs para caça.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-crosshairs mr-3"></i>Dica de Cacador</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Nunca va para as areas de up sem antes pegar uma Task. Sincronize o monstro da carta com suas missoes primarias ou com o farm de itens para ganhar EXP, Kan e progresso de historia ao mesmo tempo.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="durability" class="py-24 bg-gradient-to-b from-purple-900/20 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 right-1/3 w-96 h-96 bg-purple-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 left-1/4 w-80 h-80 bg-indigo-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-hammer text-purple-400 mr-4"></i>SISTEMA DE <span class="text-purple-400">DURABILIDADE</span></h2>
+                <div class="h-1 w-24 bg-purple-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Seus equipamentos sofrem desgaste conforme voce recebe dano em combate. A perda de durabilidade e proporcional à gravidade do golpe recebido, tornando cada batalha uma questão de gerenciar sua resistencia.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-purple-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-6">Como é Calculada a Perda de Durabilidade?</h3>
+                <div class="bg-purple-500/10 border border-purple-400/50 rounded p-6 font-mono text-center mb-6">
+                    <p class="text-purple-300 text-xl mb-2">Perda = (Dano Recebido / HP Máximo) × (Ratio / 100) × Base do Item × 0.03</p>
+                </div>
+                <p class="text-gray-300 font-raj text-lg">
+                    A fórmula garante que dano pequeno resulta em pouca perda de durabilidade, enquanto ataques devastadores quebram seus equipamentos rapidamente.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-heart text-purple-400 mr-3"></i>Proporcional à Vida</h4>
+                    <p class="text-gray-300 font-raj">Um ataque que tira 50% da sua vida quebra muito mais seu equipamento do que um que tira apenas 5%. A gravidade importa.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-check-circle text-purple-400 mr-3"></i>Danos Leves Ignorados</h4>
+                    <p class="text-gray-300 font-raj">Se o cálculo resultar em um valor menor que 1, o item nao perde durabilidade. Hits muito fracos nao quebram seu equipamento.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-shield-alt text-purple-400 mr-3"></i>Variação por Item</h4>
+                    <p class="text-gray-300 font-raj">Cada equipamento tem sua própria Base de Durabilidade. Itens rares e poderosos têm bases maiores e resistem mais dano.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-purple-400/30 bg-purple-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-sliders-h text-purple-400 mr-3"></i>Ratio por Raridade</h4>
+                    <p class="text-gray-300 font-raj">O Ratio varia conforme a raridade do item. Equipamentos raros têm ratios mais altos, afetando o calculo final de durabilidade.</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-exclamation-circle mr-3"></i>Aviso de Durabilidade</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Acompanhe a durabilidade de seus equipamentos durante as batalhas intensas. Equipamentos quebrados perdem seus efeitos e precisam ser reparados ou trocados antes de seu proximo combate.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="invasoes" class="py-24 bg-gradient-to-b from-red-900/20 to-black/80 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10">
+            <div class="absolute top-0 left-1/3 w-96 h-96 bg-red-500 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-0 right-1/4 w-80 h-80 bg-orange-500 rounded-full blur-3xl"></div>
+        </div>
+
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+            <div class="text-center mb-14">
+                <h2 class="text-5xl md:text-7xl text-white mb-4 glow-text"><i class="fas fa-explosion text-red-400 mr-4"></i>SISTEMA DE <span class="text-red-400">INVASÕES</span></h2>
+                <div class="h-1 w-24 bg-red-400 mx-auto mb-8"></div>
+                <p class="text-xl text-gray-300 font-raj max-w-4xl mx-auto">
+                    Preparem-se para manter seus equipamentos intactos! Nosso servidor conta com um sistema dinâmico de Invasões que é fundamental para a sobrevivência do seu personagem. A cada hora, um mapa aleatório sofre uma invasão devastadora.
+                </p>
+            </div>
+
+            <div class="glass-panel cut-corner p-8 md:p-10 border-l-4 border-red-400 bg-black/60 backdrop-blur-xl mb-10">
+                <h3 class="text-3xl text-white mb-4">O que São as Invasões?</h3>
+                <p class="text-gray-300 font-raj text-lg">
+                    A cada hora exatamente, um mapa aleatório do jogo sofre uma Invasão de monstros. O local se torna tomado por NPCs exclusivos preparados para o combate. É a hora de juntar sua party (ou ir solo, se tiver coragem!) para limpar a área e conquistar os valiosos loots.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                <div class="glass-panel cut-corner p-6 border border-red-400/30 bg-red-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-hourglass-half text-red-400 mr-3"></i>Frequência: A Cada 1 Hora</h4>
+                    <p class="text-gray-300 font-raj">Um mapa diferente é escolhido aleatoriamente para sofrer invasão. Você nunca sabe qual será o próximo alvo - esteja sempre preparado!</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-red-400/30 bg-red-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-fist-raised text-red-400 mr-3"></i>Combate Intenso</h4>
+                    <p class="text-gray-300 font-raj">O mapa invadido será tomado por NPCs exclusivos muito mais poderosos que os monstros normais. Prepare-se para desafios intensos!</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-red-400/30 bg-red-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-gift text-red-400 mr-3"></i>Drop Principal: Item Repair</h4>
+                    <p class="text-gray-300 font-raj">Ao derrotar os monstros invasores, o principal drop que você conquista é o valioso item Repair - uma joia rara essencial para qualquer jogador.</p>
+                </div>
+
+                <div class="glass-panel cut-corner p-6 border border-red-400/30 bg-red-500/5">
+                    <h4 class="text-2xl text-white mb-3 flex items-center"><i class="fas fa-wrench text-red-400 mr-3"></i>Restaura Tudo</h4>
+                    <p class="text-gray-300 font-raj">Ao usar o Repair, ele restaura instantaneamente e por completo a durabilidade de TODOS os seus itens gastos. Um item indispensavel!</p>
+                </div>
+            </div>
+
+            <div class="glass-panel cut-corner p-6 border-2 border-yellow-400/70 bg-yellow-500/10 max-w-5xl mx-auto">
+                <h4 class="text-2xl text-yellow-300 mb-3 flex items-center"><i class="fas fa-shield-alt mr-3"></i>Dica de Sobrevivência</h4>
+                <p class="text-gray-200 font-raj text-lg">
+                    Lembram do nosso sistema onde receber dano pesado quebra seus equipamentos? Participar dessas invasões a cada hora é a estratégia perfeita para farmar o item Repair, economizar recursos e garantir que seu set esteja sempre no máximo para os próximos duelos ou caçadas!
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <footer class="bg-black py-16 border-t border-gray-900">
+        <div class="max-w-7xl mx-auto px-4">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-8 mb-12">
+                <div class="text-center md:text-left">
+                    <img class="h-12 grayscale opacity-50 hover:opacity-100 transition mb-4" src="https://i.ibb.co/kYxqFhL/pngegg-1.png" alt="Logo">
+                    <p class="text-gray-400 font-raj text-sm">MMORPG 2D Inspirado em Bleach</p>
+                </div>
+                
+                <div>
+                    <h4 class="text-white font-teko text-lg mb-4 uppercase">JOGO</h4>
+                    <ul class="space-y-2 text-gray-400 font-raj text-sm">
+                        <li><a href="index.html#features" class="hover:text-reishi transition">Features</a></li>
+                        <li><a href="classes.html" class="hover:text-reishi transition">Classes</a></li>
+                        <li><a href="sistemas.html#battlepass" class="hover:text-reishi transition">Battle Pass</a></li>
+                        <li><a href="sistemas.html#cash" class="hover:text-yellow-400 transition">VIP</a></li>
+                    </ul>
+                </div>
+                
+                <div>
+                    <h4 class="text-white font-teko text-lg mb-4 uppercase">COMUNIDADE</h4>
+                    <ul class="space-y-2 text-gray-400 font-raj text-sm">
+                        <li><a href="#" data-coming-soon="true" aria-disabled="true" class="hover:text-reishi transition coming-soon-link">Suporte (Em breve)</a></li>
+                        <li><a href="#" data-coming-soon="true" aria-disabled="true" class="hover:text-reishi transition coming-soon-link">Status do Servidor (Em breve)</a></li>
+                        <li><a href="https://discord.gg/ZRSV7YNAES" target="_blank" rel="noopener noreferrer" class="hover:text-reishi transition">Discord</a></li>
+                        <li><a href="patch-notes.html" class="hover:text-reishi transition">Patch Notes</a></li>
+                    </ul>
+                </div>
+                
+                <div>
+                    <h4 class="text-white font-teko text-lg mb-4 uppercase">LEGAL</h4>
+                    <ul class="space-y-2 text-gray-400 font-raj text-sm">
+                        <li><a href="#" data-coming-soon="true" aria-disabled="true" class="hover:text-reishi transition coming-soon-link">Termos de Servico (Em breve)</a></li>
+                        <li><a href="#" data-coming-soon="true" aria-disabled="true" class="hover:text-reishi transition coming-soon-link">Privacidade (Em breve)</a></li>
+                        <li><a href="#" data-coming-soon="true" aria-disabled="true" class="hover:text-reishi transition coming-soon-link">Contato (Em breve)</a></li>
+                    </ul>
+                </div>
+            </div>
+            
+            <div class="border-t border-gray-800 pt-8">
+                <div class="flex flex-col md:flex-row justify-between items-center gap-8">
+                    <div class="flex flex-wrap justify-center items-center gap-4">
+                        <a href="https://discord.gg/ZRSV7YNAES" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-3 px-3 py-2 bg-[#7289da] border-2 border-[#aab8ff] hover:bg-[#5f78d6] transition shadow-[0_0_20px_rgba(114,137,218,0.35)]" title="Entre no Discord">
+                            <span class="w-12 h-12 bg-white/90 flex items-center justify-center rounded-sm">
+                                <img src="assets/discord-icone.png" alt="Discord" class="w-7 h-7 object-contain" onerror="this.onerror=null;this.src='assets/discord%20icone.png';">
+                            </span>
+                            <span class="leading-none text-left text-white">
+                                <span class="block text-[0.65rem] font-raj tracking-[0.18em] uppercase">Join the chat</span>
+                                <span class="block font-teko text-3xl tracking-wide -mt-0.5">DISCORD</span>
+                            </span>
+                        </a>
+                        <a href="#" data-coming-soon="true" aria-disabled="true" class="text-gray-500 hover:text-reishi transition coming-soon-link" title="Twitter/X - Em breve"><i class="fab fa-twitter fa-xl"></i></a>
+                        <a href="#" data-coming-soon="true" aria-disabled="true" class="text-gray-500 hover:text-reishi transition coming-soon-link" title="YouTube - Em breve"><i class="fab fa-youtube fa-xl"></i></a>
+                        <a href="#" data-coming-soon="true" aria-disabled="true" class="text-gray-500 hover:text-reishi transition coming-soon-link" title="Instagram - Em breve"><i class="fab fa-instagram fa-xl"></i></a>
+                    </div>
+                    
+                    <p class="text-gray-600 font-raj text-xs text-center md:text-right">
+                        Â© NAMELESS - BLEACH ONLINE. Fan Project. <br>
+                        Bleach is a registered trademark of Tite Kubo/Shueisha, TV TOKYO, dentsu, Pierrot.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="assets/site.js"></script>
+</body>
+</html>
+
+
+
